@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <!-- report bars -->
+  <rect x="58" y="152" width="40" height="46" rx="9" fill="#FFFFFF"/>
+  <rect x="108" y="122" width="40" height="76" rx="9" fill="#FFFFFF"/>
+  <rect x="158" y="92" width="40" height="106" rx="9" fill="#FFFFFF"/>
+  <!-- paper plane (send) -->
+  <polygon points="148,54 64,88 98,98" fill="#FFFFFF"/>
+  <polygon points="148,54 98,98 100,126" fill="#CCFBF1"/>
+</svg>
