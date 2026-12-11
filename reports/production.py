@@ -44,6 +44,7 @@ def extract_new(date_from, date_to, existing_keys):
             continue
         result.rows.append({
             "production_id": pid,
+            "production_id_02": pid,
             "customer_name": head["customer"],
             "product_code": head["prodcode"],
             "dosage": head["dosage"],

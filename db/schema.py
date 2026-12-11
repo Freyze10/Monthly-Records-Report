@@ -55,6 +55,7 @@ CREATE INDEX IF NOT EXISTS ix_formula_records_uid ON formula_records (formula_ui
 CREATE TABLE IF NOT EXISTS production_records (
     id               SERIAL PRIMARY KEY,
     production_id    BIGINT,
+    production_id_02 BIGINT,
     customer_name    TEXT,
     product_code     TEXT,
     dosage           DOUBLE PRECISION,
@@ -67,6 +68,18 @@ CREATE TABLE IF NOT EXISTS production_records (
     qty_per_batch    DOUBLE PRECISION
 );
 CREATE INDEX IF NOT EXISTS ix_production_records_id ON production_records (production_id);
+
+-- existing databases created before production_id_02 existed: add it and copy production_id into it
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'production_records'
+                      AND column_name = 'production_id_02') THEN
+        ALTER TABLE production_records ADD COLUMN production_id_02 BIGINT;
+        UPDATE production_records SET production_id_02 = production_id;
+    END IF;
+END $$;
 
 -- SALES
 CREATE TABLE IF NOT EXISTS sales_records (
@@ -93,7 +106,7 @@ TABLE_COLUMNS = {
         "material_code", "concentration", "is_deleted",
     ],
     "production_records": [
-        "production_id", "customer_name", "product_code", "dosage", "sequence_no",
+        "production_id", "production_id_02", "customer_name", "product_code", "dosage", "sequence_no",
         "material_code", "weight", "is_deleted", "production_date", "batch_note",
         "qty_per_batch",
     ],
@@ -121,7 +134,7 @@ EXPORT_LAYOUT = {
     ],
     "production": [
         ("production_id", "prod-1_t_prodid"),
-        ("production_id", "prod-02_t_prodid"),
+        ("production_id_02", "prod-02_t_prodid"),
         ("customer_name", "t_customer"),
         ("product_code", "t_prodcode"),
         ("dosage", "t_dosage"),
