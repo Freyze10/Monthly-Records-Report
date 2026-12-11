@@ -21,6 +21,10 @@ DBF_PATH_SALES = r"D:\sims db"                        # delivery (sales) tables
 EMAIL_CREDENTIALS_FILE = os.path.join(BASE_DIR, "email_credentials.txt")
 PROCESS_LIST_FILE = os.path.join(BASE_DIR, "customer_processes.txt")
 
+# --- Application icon (in the assets folder) ---
+ICON_FILE = os.path.join(BASE_DIR, "assets", "icon.ico")
+ICON_PNG = os.path.join(BASE_DIR, "assets", "icon.png")
+
 # --- Email ---
 DEFAULT_SUBJECT = "Monthly Report"
 SEND_PASSWORD = "**ITADMIN**"      # typed by the user to be allowed to send the email

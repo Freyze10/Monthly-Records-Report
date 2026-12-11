@@ -1,9 +1,10 @@
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QDialog, QFormLayout, QFrame, QLabel, QLineEdit, QMessageBox,
-                             QPushButton, QVBoxLayout)
+from PyQt6.QtWidgets import (QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                             QMessageBox, QPushButton, QVBoxLayout)
 
 from services.auth import AuthError, authenticate
 from ui.signup_dialog import SignupDialog
+from ui.styles import logo_label
 
 
 class LoginDialog(QDialog):
@@ -19,14 +20,19 @@ class LoginDialog(QDialog):
 
         banner = QFrame()
         banner.setObjectName("banner")
-        b = QVBoxLayout(banner)
+        b = QHBoxLayout(banner)
         b.setContentsMargins(18, 14, 18, 14)
+        b.setSpacing(14)
+        b.addWidget(logo_label(48))
+        texts = QVBoxLayout()
         title = QLabel("Monthly Report Sender")
         title.setObjectName("bannerTitle")
         sub = QLabel("Masterbatch Philippines, Inc.")
         sub.setObjectName("bannerSub")
-        b.addWidget(title)
-        b.addWidget(sub)
+        texts.addWidget(title)
+        texts.addWidget(sub)
+        b.addLayout(texts)
+        b.addStretch(1)
         layout.addWidget(banner)
 
         form = QFormLayout()

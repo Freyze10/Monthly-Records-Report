@@ -1,4 +1,5 @@
 """One global teal stylesheet for the whole application."""
+from db.config import ICON_PNG
 
 TEAL = "#0F766E"
 TEAL_DARK = "#115E59"
@@ -178,3 +179,20 @@ QComboBox::down-arrow, QDateEdit::down-arrow {{
     height: 12px;
 }}
 """
+
+
+def logo_label(size=44):
+    """The app icon on a small white badge, for the teal banners."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QPixmap
+    from PyQt6.QtWidgets import QLabel
+
+    label = QLabel()
+    pixmap = QPixmap(ICON_PNG)
+    if not pixmap.isNull():
+        label.setPixmap(pixmap.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                                      Qt.TransformationMode.SmoothTransformation))
+    label.setFixedSize(size + 10, size + 10)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setStyleSheet("background: white; border-radius: 14px;")
+    return label

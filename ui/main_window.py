@@ -15,6 +15,7 @@ from services.workflow import (build_attachments, collect_new_records, lock_and_
                                resolve_customers, row_counts, save_records)
 from ui.audit_page import AuditPage
 from ui.customer_dialog import CustomerDialog
+from ui.styles import logo_label
 from utils.emailer import load_credentials, parse_recipients, send_report_email
 
 
@@ -60,6 +61,8 @@ class MainWindow(QMainWindow):
         banner.setObjectName("banner")
         row = QHBoxLayout(banner)
         row.setContentsMargins(18, 12, 18, 12)
+        row.setSpacing(14)
+        row.addWidget(logo_label(40))
         left = QVBoxLayout()
         title = QLabel("Monthly Report Sender")
         title.setObjectName("bannerTitle")

@@ -2,9 +2,10 @@
 import sys
 
 from PyQt6.QtCore import QCoreApplication
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from db.config import DB_CONFIG
+from db.config import DB_CONFIG, ICON_FILE
 from db.database import init_schema
 from ui.login_dialog import LoginDialog
 from ui.main_window import MainWindow
@@ -14,7 +15,14 @@ from ui.styles import build_style
 def main():
     QCoreApplication.setOrganizationName("MBPI")
     QCoreApplication.setApplicationName("MonthlyReportSender")
+    if sys.platform == "win32":
+        try:    # lets Windows show our icon on the taskbar instead of the Python icon
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MBPI.MonthlyReportSender")
+        except Exception:  # noqa: BLE001
+            pass
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(ICON_FILE))
     app.setStyle("Fusion")
     app.setStyleSheet(build_style())
 
