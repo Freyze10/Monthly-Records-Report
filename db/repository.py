@@ -19,6 +19,15 @@ def get_existing_keys(conn, table, column):
         return {int(r[0]) for r in cur.fetchall()}
 
 
+def find_saved_keys(conn, table, column, keys):
+    """Which of these business keys are already saved in the table."""
+    if not keys:
+        return set()
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} = ANY(%s)", (list(keys),))
+        return {int(row[0]) for row in cur.fetchall()}
+
+
 def fetch_rows_in_range(conn, table, date_column, key_column, date_from, date_to):
     """Saved records dated inside the range, as dicts keyed by column name."""
     columns = TABLE_COLUMNS[table]

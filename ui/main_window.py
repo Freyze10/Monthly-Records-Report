@@ -11,8 +11,8 @@ from db.config import DEFAULT_SUBJECT, DEPARTMENT_REPORTS, SEND_PASSWORD
 from db.database import get_connection
 from reports import REPORT_ORDER, REPORTS
 from services import audit
-from services.workflow import (build_attachments, collect_new_records, resolve_customers,
-                               row_counts, save_records)
+from services.workflow import (build_attachments, collect_new_records, lock_and_find_conflicts,
+                               resolve_customers, row_counts, save_records)
 from ui.audit_page import AuditPage
 from ui.customer_dialog import CustomerDialog
 from utils.emailer import load_credentials, parse_recipients, send_report_email
@@ -25,6 +25,7 @@ class MainWindow(QMainWindow):
         self.is_admin = user["department"] == "Admin"
         self.allowed = DEPARTMENT_REPORTS.get(user["department"], [])
         self._skipped = []
+        self._generated = None      # files + records ready to send (set by Generate)
 
         self.setWindowTitle("Monthly Report Sender")
         self.resize(860, 820)
@@ -51,7 +52,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.lbl_status)
 
         self._load_saved_fields()
-        self._refresh_attachments()
+        self._invalidate()
 
     # ------------------------------------------------------------------ layout
     def _build_banner(self):
@@ -97,7 +98,7 @@ class MainWindow(QMainWindow):
             chk = QCheckBox(REPORTS[key].label)
             chk.setChecked(True)
             chk.setEnabled(self.is_admin)
-            chk.toggled.connect(lambda _checked: self._refresh_attachments())
+            chk.toggled.connect(lambda _checked: self._invalidate())
             self.checks[key] = chk
             row.addWidget(chk)
         row.addStretch(1)
@@ -110,6 +111,8 @@ class MainWindow(QMainWindow):
         self.date_to = QDateEdit(calendarPopup=True)
         self.date_to.setDisplayFormat("MMM dd, yyyy")
         self.date_to.setDate(QDate.currentDate())
+        self.date_from.dateChanged.connect(lambda _d: self._invalidate())
+        self.date_to.dateChanged.connect(lambda _d: self._invalidate())
         date_row.addWidget(QLabel("Date From"))
         date_row.addWidget(self.date_from)
         date_row.addSpacing(18)
@@ -169,11 +172,15 @@ class MainWindow(QMainWindow):
         self.txt_send_password.returnPressed.connect(self.send_email)
         bottom.addWidget(self.txt_send_password)
         bottom.addStretch(1)
+        self.btn_download = None
         if self.is_admin:
             self.btn_download = QPushButton("Download Reports")
             self.btn_download.setProperty("variant", "secondary")
             self.btn_download.clicked.connect(self.download_reports)
             bottom.addWidget(self.btn_download)
+        self.btn_generate = QPushButton("Generate")
+        self.btn_generate.clicked.connect(self.generate)
+        bottom.addWidget(self.btn_generate)
         self.btn_send = QPushButton("Send Email")
         self.btn_send.clicked.connect(self.send_email)
         bottom.addWidget(self.btn_send)
@@ -205,11 +212,30 @@ class MainWindow(QMainWindow):
             return None
         return date_from, date_to
 
-    def _refresh_attachments(self, names=None):
-        names = names if names is not None else [REPORTS[k].file_name for k in self._selected_keys()]
+    def _show_attachments(self, entries):
         self.lst_attachments.clear()
-        self.lst_attachments.addItems(names)
-        self.lbl_attachments.setText(f"{len(names)} file(s) will be attached")
+        self.lst_attachments.addItems(entries)
+        if entries:
+            self.lbl_attachments.setText(f"{len(entries)} file(s) ready to attach")
+        else:
+            self.lbl_attachments.setText("Nothing generated yet. Click Generate to prepare the files.")
+
+    def _invalidate(self, message=None):
+        """Forget the generated files (settings changed, email sent, ...). Email fields are kept."""
+        had_files = self._generated is not None
+        self._generated = None
+        self._show_attachments([])
+        self._update_buttons()
+        if message:
+            self._status(message)
+        elif had_files:
+            self._status("Settings changed - click Generate again.")
+
+    def _update_buttons(self):
+        ready = self._generated is not None
+        self.btn_send.setEnabled(ready)
+        if self.btn_download is not None:
+            self.btn_download.setEnabled(ready)
 
     def _status(self, message):
         self.lbl_status.setText(message)
@@ -286,10 +312,50 @@ class MainWindow(QMainWindow):
                 for d in decisions])
         return results
 
-    def send_email(self):
+    def generate(self):
+        """Read the DBF files, merge with the saved records, confirm customers, build the files."""
         keys = self._selected_keys()
         if not keys:
-            QMessageBox.warning(self, "Send", "Select at least one report.")
+            QMessageBox.warning(self, "Generate", "Select at least one report.")
+            return
+        date_range = self._date_range()
+        if date_range is None:
+            return
+        date_from, date_to = date_range
+
+        self._invalidate()
+        conn = None
+        try:
+            conn = get_connection()
+            results = self._prepare(conn, keys, date_from, date_to)
+            if results is None:
+                return
+            with self._busy("Building files..."):
+                attachments = build_attachments(results)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Generate failed", str(exc))
+            self._status("Failed")
+            return
+        finally:
+            if conn is not None:
+                conn.close()          # nothing was inserted
+
+        totals = row_counts(results)
+        entries = [f"{REPORTS[k].file_name}   -   {totals[k][0]} rows ({totals[k][1]} new)"
+                   for k in REPORT_ORDER if k in totals]
+        self._generated = {
+            "results": results, "attachments": attachments, "totals": totals,
+            "date_from": date_from, "date_to": date_to, "skipped": list(self._skipped),
+        }
+        self._show_attachments(entries)
+        self._update_buttons()
+        audit.log("REPORT_GENERATED",
+                  f"Dates: {date_from} to {date_to} | " + "; ".join(entries), self.user["id"])
+        self._status("Files generated - finish the email, then click Send Email")
+
+    def send_email(self):
+        if self._generated is None:
+            QMessageBox.warning(self, "Send", "Click Generate first.")
             return
         if self.txt_send_password.text() != SEND_PASSWORD:
             audit.log("EMAIL_WRONG_PASSWORD", "Incorrect send password", self.user["id"])
@@ -309,27 +375,35 @@ class MainWindow(QMainWindow):
         if not subject:
             QMessageBox.warning(self, "Send", "Enter a subject.")
             return
-        date_range = self._date_range()
-        if date_range is None:
-            return
-        date_from, date_to = date_range
         try:
             credentials = load_credentials()
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Email settings", f"Cannot read email_credentials.txt.\n\n{exc}")
             return
 
+        gen = self._generated
+        results, attachments, totals = gen["results"], gen["attachments"], gen["totals"]
+        date_from, date_to = gen["date_from"], gen["date_to"]
+
         conn, sent = None, False
         try:
             conn = get_connection()
-            results = self._prepare(conn, keys, date_from, date_to)
-            if results is None:
+            with self._busy("Checking the records..."):
+                conflicts = lock_and_find_conflicts(conn, results)
+            if conflicts:
+                conn.rollback()
+                detail = "\n".join(f"{REPORTS[k].label}: {len(v)} record(s)" for k, v in conflicts.items())
+                audit.log("EMAIL_BLOCKED", "Records already saved by someone else: " + detail.replace("\n", "; "),
+                          self.user["id"])
+                QMessageBox.warning(
+                    self, "Records already saved",
+                    "Some of these records were saved by someone else after you clicked Generate:\n\n"
+                    f"{detail}\n\nNothing was sent. Please click Generate again. "
+                    "Your email message is kept.")
+                self._invalidate("Click Generate again")
                 return
-            with self._busy("Building files..."):
-                attachments = build_attachments(results)
-                self._refresh_attachments([name for name, _ in attachments])
-                save_records(conn, results)                   # new rows only, not committed yet
             with self._busy("Sending email..."):
+                save_records(conn, results)                   # new rows only, not committed yet
                 send_report_email(credentials, to_list, cc_list, subject,
                                   self.txt_body.toPlainText(), attachments)
                 sent = True
@@ -343,18 +417,20 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(
                     self, "Saved with a problem",
                     f"The email WAS sent, but the records could not be saved:\n\n{exc}\n\n"
-                    "These records will be included again next time.")
+                    "These records will be included again next time. Click Generate before sending again.")
+                self._invalidate("Email sent, records not saved")
             else:
                 audit.log("EMAIL_FAILED", str(exc)[:500], self.user["id"])
-                QMessageBox.critical(self, "Send failed",
-                                     f"The email was not sent and nothing was saved.\n\n{exc}")
-            self._status("Failed")
+                QMessageBox.critical(
+                    self, "Send failed",
+                    f"The email was not sent and nothing was saved.\n\n{exc}\n\n"
+                    "Your message and files are still here - fix the problem and click Send Email again.")
+                self._status("Send failed - nothing was saved")
             return
         finally:
             if conn is not None:
                 conn.close()
 
-        totals = row_counts(results)
         files = "; ".join(f"{REPORTS[k].file_name} ({totals[k][0]} rows, {totals[k][1]} new)"
                           for k in REPORT_ORDER if k in totals)
         audit.log("EMAIL_SENT",
@@ -363,8 +439,8 @@ class MainWindow(QMainWindow):
                   + f" | Subject: {subject} | Attachments: {files}", self.user["id"])
         self._save_fields()
         self.txt_send_password.clear()
-        self._status("Email sent")
-        note = ("\n\nNo records: " + "; ".join(self._skipped)) if self._skipped else ""
+        self._invalidate("Email sent")
+        note = ("\n\nNo records: " + "; ".join(gen["skipped"])) if gen["skipped"] else ""
         QMessageBox.information(
             self, "Email sent",
             f"Email sent to {', '.join(to_list)}.\n\n" +
@@ -372,45 +448,31 @@ class MainWindow(QMainWindow):
                       for k in REPORT_ORDER if k in totals) + note)
 
     def download_reports(self):
-        """Admin only: save the pending reports to a folder to look at them. Nothing is marked as sent."""
+        """Admin only: save the generated files to a folder. Nothing is saved to the database."""
         if not self.is_admin:
             return
-        keys = self._selected_keys()
-        if not keys:
-            QMessageBox.warning(self, "Download", "Select at least one report.")
+        if self._generated is None:
+            QMessageBox.warning(self, "Download", "Click Generate first.")
             return
-        date_range = self._date_range()
-        if date_range is None:
-            return
-        date_from, date_to = date_range
         folder = QFileDialog.getExistingDirectory(self, "Select folder to save the reports")
         if not folder:
             return
-        conn = None
+        gen = self._generated
         try:
-            conn = get_connection()
-            results = self._prepare(conn, keys, date_from, date_to)
-            if results is None:
-                return
             with self._busy("Saving files..."):
-                attachments = build_attachments(results)
-                for name, data in attachments:
+                for name, data in gen["attachments"]:
                     with open(os.path.join(folder, name), "wb") as f:
                         f.write(data)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Download failed", str(exc))
             self._status("Failed")
             return
-        finally:
-            if conn is not None:
-                conn.close()          # nothing was inserted
-        names = ", ".join(name for name, _ in attachments)
-        audit.log("REPORT_DOWNLOADED", f"Dates: {date_from} to {date_to} | {names} -> {folder}",
-                  self.user["id"])
-        self._refresh_attachments([name for name, _ in attachments])
+        names = ", ".join(name for name, _ in gen["attachments"])
+        audit.log("REPORT_DOWNLOADED",
+                  f"Dates: {gen['date_from']} to {gen['date_to']} | {names} -> {folder}", self.user["id"])
         self._status("Reports saved")
         QMessageBox.information(self, "Download",
-                                f"Saved {len(attachments)} file(s) to:\n{folder}\n\n"
-                                "New records are not saved to the database by a download.")
+                                f"Saved {len(gen['attachments'])} file(s) to:\n{folder}\n\n"
+                                "Nothing was saved to the database. Records are only saved when the email is sent.")
         if hasattr(os, "startfile"):
             os.startfile(folder)  # noqa: S606 (Windows only)

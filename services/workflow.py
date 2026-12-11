@@ -1,6 +1,7 @@
 """The report flow, independent of the screens:
 collect records for a date range -> resolve customer names -> build the Excel files -> save new records."""
-from db.repository import fetch_rows_in_range, get_existing_keys, get_process_options, insert_rows
+from db.repository import (fetch_rows_in_range, find_saved_keys, get_existing_keys,
+                           get_process_options, insert_rows)
 from reports import REPORT_ORDER, REPORTS
 from services.customers import (apply_names, clean_name, find_unresolved, load_index,
                                 save_decisions)
@@ -89,3 +90,26 @@ def row_counts(results):
     """{report key: (total rows in the report, how many of them are new)}"""
     return {key: (len(result.rows) + len(result.existing_rows), len(result.rows))
             for key, result in results.items()}
+
+
+def lock_and_find_conflicts(conn, results):
+    """Run just before saving: lock the tables that will get new rows (so two senders cannot save
+    at the same moment) and report new records somebody else saved since Generate.
+
+    Returns {report key: [keys already saved]} - empty when it is safe to continue.
+    """
+    with conn.cursor() as cur:
+        cur.execute("SET LOCAL lock_timeout = '30s'")
+        for key, result in results.items():
+            if result.rows:
+                cur.execute(f"LOCK TABLE {REPORTS[key].table} IN SHARE ROW EXCLUSIVE MODE")
+    conflicts = {}
+    for key, result in results.items():
+        if not result.rows:
+            continue
+        report = REPORTS[key]
+        keys = {row[report.key_column] for row in result.rows}
+        saved = find_saved_keys(conn, report.table, report.key_column, keys)
+        if saved:
+            conflicts[key] = sorted(saved)
+    return conflicts
