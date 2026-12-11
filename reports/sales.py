@@ -10,14 +10,14 @@ TOTAL_FIELDS = ["t_extension", "t_extensio", "t_total"]
 CANCEL_FIELDS = ["t_cancelled", "t_cancelle", "t_cancel", "cancelled"]
 
 
-def extract_new(last_dr):
-    """Return delivery lines whose DR number is higher than the last one saved in the database.
+def extract_new(date_from, date_to, existing_keys):
+    """Delivery lines billed inside the range whose DR number is not in the database yet.
 
     customer_process is left empty here; it is filled in after the customer names are resolved.
     """
     f1 = os.path.join(DBF_PATH_SALES, "tbl_delivery01.dbf")
     f2 = os.path.join(DBF_PATH_SALES, "tbl_delivery02.dbf")
-    result = ExtractResult(last_key=last_dr)
+    result = ExtractResult()
     if not (os.path.exists(f1) and os.path.exists(f2)):
         result.message = "DBF files not found"
         return result
@@ -25,10 +25,11 @@ def extract_new(last_dr):
     headers = {}
     for rec in open_table(f1):
         dr = to_int(rec.get("t_drnum"))
-        if dr is None or (last_dr is not None and dr <= last_dr):
+        rd = to_date(first_value(rec, DATE_FIELDS))
+        if dr is None or rd is None or not (date_from <= rd <= date_to) or dr in existing_keys:
             continue
         headers[dr] = {
-            "date": to_date(first_value(rec, DATE_FIELDS)),
+            "date": rd,
             "customer": text(rec.get("t_customer")),
             "salesman": text(rec.get("t_salesp")),
             "cancelled": truthy(first_value(rec, CANCEL_FIELDS)),

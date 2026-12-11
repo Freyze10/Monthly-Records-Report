@@ -1,8 +1,8 @@
 import os
 from contextlib import contextmanager
 
-from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog,
+from PyQt6.QtCore import QDate, QSettings, Qt
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDateEdit, QFileDialog,
                              QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                              QListWidget, QMainWindow, QMessageBox, QPushButton, QTabWidget,
                              QTextEdit, QVBoxLayout, QWidget)
@@ -12,7 +12,7 @@ from db.database import get_connection
 from reports import REPORT_ORDER, REPORTS
 from services import audit
 from services.workflow import (build_attachments, collect_new_records, resolve_customers,
-                               save_records)
+                               row_counts, save_records)
 from ui.audit_page import AuditPage
 from ui.customer_dialog import CustomerDialog
 from utils.emailer import load_credentials, parse_recipients, send_report_email
@@ -88,7 +88,8 @@ class MainWindow(QMainWindow):
 
         # reports (checkboxes are editable for Admin only)
         box = QGroupBox("Reports")
-        row = QHBoxLayout(box)
+        box_layout = QVBoxLayout(box)
+        row = QHBoxLayout()
         self.checks = {}
         for key in REPORT_ORDER:
             if not self.is_admin and key not in self.allowed:
@@ -100,6 +101,22 @@ class MainWindow(QMainWindow):
             self.checks[key] = chk
             row.addWidget(chk)
         row.addStretch(1)
+        box_layout.addLayout(row)
+
+        date_row = QHBoxLayout()
+        self.date_from = QDateEdit(calendarPopup=True)
+        self.date_from.setDisplayFormat("MMM dd, yyyy")
+        self.date_from.setDate(QDate.currentDate().addMonths(-1))
+        self.date_to = QDateEdit(calendarPopup=True)
+        self.date_to.setDisplayFormat("MMM dd, yyyy")
+        self.date_to.setDate(QDate.currentDate())
+        date_row.addWidget(QLabel("Date From"))
+        date_row.addWidget(self.date_from)
+        date_row.addSpacing(18)
+        date_row.addWidget(QLabel("Date To"))
+        date_row.addWidget(self.date_to)
+        date_row.addStretch(1)
+        box_layout.addLayout(date_row)
         layout.addWidget(box)
 
         # email
@@ -179,6 +196,15 @@ class MainWindow(QMainWindow):
     def _selected_keys(self):
         return [k for k in REPORT_ORDER if k in self.checks and self.checks[k].isChecked()]
 
+    def _date_range(self):
+        """(date_from, date_to) as python dates, or None (with a message) when invalid."""
+        date_from = self.date_from.date().toPyDate()
+        date_to = self.date_to.date().toPyDate()
+        if date_from > date_to:
+            QMessageBox.warning(self, "Date range", "Date From cannot be after Date To.")
+            return None
+        return date_from, date_to
+
     def _refresh_attachments(self, names=None):
         names = names if names is not None else [REPORTS[k].file_name for k in self._selected_keys()]
         self.lst_attachments.clear()
@@ -228,32 +254,25 @@ class MainWindow(QMainWindow):
         return None
 
     # ------------------------------------------------------------------ main flow
-    def _prepare(self, conn, keys):
-        """Find the new records and clean the customer names. Returns {key: result} or None."""
+    def _prepare(self, conn, keys, date_from, date_to):
+        """Collect the saved + new records for the date range and make the customer names uniform.
+        Returns {key: result} or None."""
         with self._busy("Reading DBF files..."):
-            results = collect_new_records(conn, keys, progress=self._status)
-
-        empty = [f"{REPORTS[k].label} ({len(r.rows)} rows)" for k, r in results.items()
-                 if r.last_key is None and r.rows]
-        if empty and not self._confirm(
-                "Database is empty",
-                "There are no saved records yet for:\n  " + "\n  ".join(empty) +
-                "\n\nContinuing will include ALL records found in the DBF files.\n\nContinue?"):
-            self._status("Cancelled")
-            return None
+            results = collect_new_records(conn, keys, date_from, date_to, progress=self._status)
 
         for result in results.values():
             if result.warning and not self._confirm("Please confirm", result.warning):
                 self._status("Cancelled")
                 return None
 
-        self._skipped = [f"{REPORTS[k].label}: {r.message or 'No new records'}"
-                         for k, r in results.items() if not r.rows]
-        results = {k: r for k, r in results.items() if r.rows}
+        self._skipped = [f"{REPORTS[k].label}: no records in this date range"
+                         for k, r in results.items() if not r.rows and not r.existing_rows]
+        results = {k: r for k, r in results.items() if r.rows or r.existing_rows}
         if not results:
             QMessageBox.information(self, "Nothing to send",
-                                    "No new records were found.\n\n" + "\n".join(self._skipped))
-            self._status("No new records")
+                                    "No records were found for the selected dates.\n\n"
+                                    + "\n".join(self._skipped))
+            self._status("No records")
             return None
 
         decisions = resolve_customers(conn, results, self._ask_customers)
@@ -290,6 +309,10 @@ class MainWindow(QMainWindow):
         if not subject:
             QMessageBox.warning(self, "Send", "Enter a subject.")
             return
+        date_range = self._date_range()
+        if date_range is None:
+            return
+        date_from, date_to = date_range
         try:
             credentials = load_credentials()
         except Exception as exc:  # noqa: BLE001
@@ -297,16 +320,15 @@ class MainWindow(QMainWindow):
             return
 
         conn, sent = None, False
-        counts = {}
         try:
             conn = get_connection()
-            results = self._prepare(conn, keys)
+            results = self._prepare(conn, keys, date_from, date_to)
             if results is None:
                 return
             with self._busy("Building files..."):
                 attachments = build_attachments(results)
                 self._refresh_attachments([name for name, _ in attachments])
-                counts = save_records(conn, results)          # not committed yet
+                save_records(conn, results)                   # new rows only, not committed yet
             with self._busy("Sending email..."):
                 send_report_email(credentials, to_list, cc_list, subject,
                                   self.txt_body.toPlainText(), attachments)
@@ -332,18 +354,22 @@ class MainWindow(QMainWindow):
             if conn is not None:
                 conn.close()
 
-        files = "; ".join(f"{REPORTS[k].file_name} ({counts[k]} rows)" for k in REPORT_ORDER if k in counts)
+        totals = row_counts(results)
+        files = "; ".join(f"{REPORTS[k].file_name} ({totals[k][0]} rows, {totals[k][1]} new)"
+                          for k in REPORT_ORDER if k in totals)
         audit.log("EMAIL_SENT",
-                  f"To: {', '.join(to_list)}" + (f" | CC: {', '.join(cc_list)}" if cc_list else "")
+                  f"Dates: {date_from} to {date_to} | To: {', '.join(to_list)}"
+                  + (f" | CC: {', '.join(cc_list)}" if cc_list else "")
                   + f" | Subject: {subject} | Attachments: {files}", self.user["id"])
         self._save_fields()
         self.txt_send_password.clear()
         self._status("Email sent")
-        note = ("\n\nNo new records: " + "; ".join(self._skipped)) if self._skipped else ""
-        QMessageBox.information(self, "Email sent",
-                                f"Email sent to {', '.join(to_list)}.\n\n" +
-                                "\n".join(f"{REPORTS[k].label}: {counts[k]} rows" for k in REPORT_ORDER
-                                          if k in counts) + note)
+        note = ("\n\nNo records: " + "; ".join(self._skipped)) if self._skipped else ""
+        QMessageBox.information(
+            self, "Email sent",
+            f"Email sent to {', '.join(to_list)}.\n\n" +
+            "\n".join(f"{REPORTS[k].label}: {totals[k][0]} rows ({totals[k][1]} new)"
+                      for k in REPORT_ORDER if k in totals) + note)
 
     def download_reports(self):
         """Admin only: save the pending reports to a folder to look at them. Nothing is marked as sent."""
@@ -353,13 +379,17 @@ class MainWindow(QMainWindow):
         if not keys:
             QMessageBox.warning(self, "Download", "Select at least one report.")
             return
+        date_range = self._date_range()
+        if date_range is None:
+            return
+        date_from, date_to = date_range
         folder = QFileDialog.getExistingDirectory(self, "Select folder to save the reports")
         if not folder:
             return
         conn = None
         try:
             conn = get_connection()
-            results = self._prepare(conn, keys)
+            results = self._prepare(conn, keys, date_from, date_to)
             if results is None:
                 return
             with self._busy("Saving files..."):
@@ -375,11 +405,12 @@ class MainWindow(QMainWindow):
             if conn is not None:
                 conn.close()          # nothing was inserted
         names = ", ".join(name for name, _ in attachments)
-        audit.log("REPORT_DOWNLOADED", f"{names} -> {folder}", self.user["id"])
+        audit.log("REPORT_DOWNLOADED", f"Dates: {date_from} to {date_to} | {names} -> {folder}",
+                  self.user["id"])
         self._refresh_attachments([name for name, _ in attachments])
         self._status("Reports saved")
         QMessageBox.information(self, "Download",
                                 f"Saved {len(attachments)} file(s) to:\n{folder}\n\n"
-                                "These records are not marked as sent.")
+                                "New records are not saved to the database by a download.")
         if hasattr(os, "startfile"):
             os.startfile(folder)  # noqa: S606 (Windows only)

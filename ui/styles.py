@@ -22,7 +22,7 @@ QMainWindow, QDialog {{ background: #F1F5F9; }}
 #hint {{ color: #475569; }}
 #status {{ color: {TEAL_DEEP}; padding: 2px 4px; }}
 
-QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDateEdit {{
     background: white;
     border: 1px solid #CBD5E1;
     border-radius: 6px;
@@ -30,7 +30,7 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
     selection-background-color: {TEAL};
     selection-color: white;
 }}
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEdit:focus {{
     border: 1px solid {TEAL};
 }}
 QLineEdit:disabled, QComboBox:disabled {{ background: #E2E8F0; color: #64748B; }}
@@ -147,4 +147,34 @@ def build_style():
     painter.end()
     pixmap.save(path, "PNG")
     url = path.replace("\\", "/")
-    return APP_STYLE + f'\nQCheckBox::indicator:checked {{ image: url("{url}"); }}\n'
+
+    # small chevron for combo boxes / date boxes (so their drop-down has no dark edge)
+    arrow_path = os.path.join(tempfile.gettempdir(), "mrs_arrow.png")
+    arrow = QPixmap(12, 12)
+    arrow.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(arrow)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#475569"), 1.8)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.drawPolyline([QPointF(2.5, 4.3), QPointF(6.0, 7.8), QPointF(9.5, 4.3)])
+    painter.end()
+    arrow.save(arrow_path, "PNG")
+    arrow_url = arrow_path.replace("\\", "/")
+
+    return APP_STYLE + f"""
+QCheckBox::indicator:checked {{ image: url("{url}"); }}
+QComboBox::drop-down, QDateEdit::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 26px;
+    border: none;
+    border-left: 1px solid #E2E8F0;
+}}
+QComboBox::down-arrow, QDateEdit::down-arrow {{
+    image: url("{arrow_url}");
+    width: 12px;
+    height: 12px;
+}}
+"""

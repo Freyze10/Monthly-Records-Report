@@ -124,10 +124,19 @@ def save_decisions(conn, decisions):
 
 
 def apply_names(results, index):
-    """Replace every customer name with its correct name and fill the sales customer process."""
+    """Make the customer names uniform in new AND saved rows, and fill the sales customer process.
+
+    New rows take the process of their customer. Saved rows keep the process they were saved
+    with and only get the customer's process when theirs is blank.
+    """
     for result in results.values():
         for row in result.rows:
             canonical = index.canonical_for(row["customer_name"]) or row["customer_name"]
             row["customer_name"] = canonical
             if "customer_process" in row:
+                row["customer_process"] = index.process_for(canonical)
+        for row in result.existing_rows:
+            canonical = index.canonical_for(row["customer_name"]) or row["customer_name"]
+            row["customer_name"] = canonical
+            if "customer_process" in row and not (row["customer_process"] or "").strip():
                 row["customer_process"] = index.process_for(canonical)

@@ -12,12 +12,23 @@ DEFAULT_PROCESSES = [
 ]
 
 
-def get_last_key(conn, table, column):
-    """Highest business key already saved for a report (None when the table is empty)."""
+def get_existing_keys(conn, table, column):
+    """Every business key already saved for a report (used to skip records we already have)."""
     with conn.cursor() as cur:
-        cur.execute(f"SELECT MAX({column}) FROM {table}")
-        value = cur.fetchone()[0]
-    return None if value is None else int(value)
+        cur.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")
+        return {int(r[0]) for r in cur.fetchall()}
+
+
+def fetch_rows_in_range(conn, table, date_column, key_column, date_from, date_to):
+    """Saved records dated inside the range, as dicts keyed by column name."""
+    columns = TABLE_COLUMNS[table]
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(columns)} FROM {table} "
+            f"WHERE {date_column} BETWEEN %s AND %s ORDER BY {key_column}, id",
+            (date_from, date_to),
+        )
+        return [dict(zip(columns, row)) for row in cur.fetchall()]
 
 
 def insert_rows(conn, table, rows):
