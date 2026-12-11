@@ -1,4 +1,0 @@
-from_email = "plant.auto.send@polycolor.biz"
-from_email_password = 'WAA6Y*!aDokNTTQQqtJb'
-smtp_name = "mail.polycolor.biz"
-port_number_for_SMTP_SSL = 26
