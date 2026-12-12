@@ -8,6 +8,9 @@ from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeade
 from services import audit
 
 ROW_LIMIT = 500
+DETAILS_COLUMN = 3
+MIN_ROW_HEIGHT = 36
+LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
 
 class AuditPage(QWidget):
@@ -47,6 +50,10 @@ class AuditPage(QWidget):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        # long details wrap onto more lines; rows grow/shrink as the window is resized
+        self.table.setWordWrap(True)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.table.verticalHeader().setMinimumSectionSize(MIN_ROW_HEIGHT)
         layout.addWidget(self.table, 1)
 
         self.lbl_count = QLabel("")
@@ -58,6 +65,33 @@ class AuditPage(QWidget):
         self._timer.setInterval(300)
         self._timer.timeout.connect(self.load)
         self.txt_search.textChanged.connect(lambda _t: self._timer.start())
+
+        # re-fit the row heights shortly after the window / column widths change
+        self._refit_timer = QTimer(self)
+        self._refit_timer.setSingleShot(True)
+        self._refit_timer.setInterval(25)
+        self._refit_timer.timeout.connect(self._fit_rows)
+        self.table.horizontalHeader().sectionResized.connect(lambda *_: self._refit_timer.start())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._refit_timer.start()
+
+    def _fit_rows(self):
+        """Wrap long details onto more lines (rows grow to fit) and center them while wrapped;
+        details that fit on one line keep the normal row height and stay left-aligned."""
+        table = self.table
+        metrics = table.fontMetrics()
+        available = max(table.columnWidth(DETAILS_COLUMN) - 16, 40)      # minus the cell margins
+        flags = Qt.TextFlag.TextWordWrap.value | Qt.TextFlag.TextWrapAnywhere.value
+        one_line = metrics.height() + 2
+        for row in range(table.rowCount()):
+            item = table.item(row, DETAILS_COLUMN)
+            if item is None:
+                continue
+            needed = metrics.boundingRect(0, 0, available, 100000, flags, item.text()).height()
+            item.setTextAlignment(LEFT)
+            table.setRowHeight(row, max(MIN_ROW_HEIGHT, needed + 16))
 
     def load(self):
         try:
@@ -71,10 +105,12 @@ class AuditPage(QWidget):
             for c, value in enumerate(values):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
+                cell.setTextAlignment(LEFT)
                 self.table.setItem(r, c, cell)
         shown = f"Showing the latest {len(rows)} of {total} matching entries" \
             if total > len(rows) else f"{total} entries"
         self.lbl_count.setText(shown)
+        self._fit_rows()
 
     def export(self):
         stamp = datetime.date.today().strftime("%Y%m%d")
