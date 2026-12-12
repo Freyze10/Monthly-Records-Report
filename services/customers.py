@@ -17,7 +17,7 @@ class Item:
     """One row the user has to confirm in the customer dialog."""
     raw: str               # name as it appears in the DBF
     suggestion: str        # pre-filled correct name
-    name_editable: bool    # False = already a known customer that only lacks a process
+    known: bool            # True = already a customer in the database (shown highlighted, still editable)
     needs_process: bool    # True when the customer appears in the sales report
 
 
@@ -81,45 +81,80 @@ def find_unresolved(all_names, sales_names, index):
         needs_process = key in sales_keys
         canonical = index.canonical_for(raw)
         if canonical is None:
-            items.append(Item(raw, index.suggest(raw) or raw, True, needs_process))
+            items.append(Item(raw, index.suggest(raw) or raw, False, needs_process))
         elif needs_process and not index.process_for(canonical):
             ckey = norm(canonical)
             if ckey not in seen_canonical:
                 seen_canonical.add(ckey)
-                items.append(Item(raw, canonical, False, True))
+                items.append(Item(raw, canonical, True, True))
     return items
 
 
+def _find_customer(cur, name):
+    """((id, name, process), how) for a customer called `name` or having it as an alias."""
+    cur.execute("SELECT id, name, COALESCE(process, '') FROM customers WHERE UPPER(name) = UPPER(%s)",
+                (name,))
+    row = cur.fetchone()
+    if row:
+        return row, "name"
+    cur.execute(
+        "SELECT c.id, c.name, COALESCE(c.process, '') FROM customer_aliases a "
+        "JOIN customers c ON c.id = a.customer_id WHERE UPPER(a.alias_name) = UPPER(%s)", (name,))
+    row = cur.fetchone()
+    return (row, "alias") if row else (None, None)
+
+
 def save_decisions(conn, decisions):
-    """decisions: [{'raw', 'canonical', 'process'}]. Creates customers/aliases and commits."""
+    """decisions: [{'raw', 'canonical', 'process'}]. Saves them and commits.
+
+    - new correct name            -> a new customer (or, if the raw name was itself a customer, that
+                                     customer is renamed)
+    - correct name already exists -> the raw name becomes an alias of it (and if the raw name was a
+                                     separate customer, that customer is merged into it)
+    """
     with conn.cursor() as cur:
         for d in decisions:
-            canonical = clean_name(d["canonical"])
-            process = (d.get("process") or "").strip()
-            # a typed name that is really an existing alias/spelling resolves to the real customer
-            cur.execute("SELECT id FROM customers WHERE UPPER(name) = UPPER(%s)", (canonical,))
-            row = cur.fetchone()
-            if row is None:
-                cur.execute(
-                    "SELECT c.id FROM customer_aliases a JOIN customers c ON c.id = a.customer_id "
-                    "WHERE UPPER(a.alias_name) = UPPER(%s)", (canonical,))
-                row = cur.fetchone()
-            if row is None:
-                cur.execute("INSERT INTO customers (name, process) VALUES (%s, %s) RETURNING id",
-                            (canonical, process or None))
-                customer_id = cur.fetchone()[0]
-            else:
-                customer_id = row[0]
-                if process:
-                    cur.execute("UPDATE customers SET process = %s "
-                                "WHERE id = %s AND COALESCE(TRIM(process), '') = ''",
-                                (process, customer_id))
             raw = clean_name(d["raw"])
+            typed = clean_name(d["canonical"])
+            process = (d.get("process") or "").strip()
+
+            cur.execute("SELECT id, name, COALESCE(process, '') FROM customers "
+                        "WHERE UPPER(name) = UPPER(%s)", (raw,))
+            raw_customer = cur.fetchone()          # the raw name is itself a customer
+            target, _ = _find_customer(cur, typed)
+
+            if target is None:
+                if raw_customer:                   # edit: give the existing customer its new name
+                    cur.execute("UPDATE customers SET name = %s WHERE id = %s", (typed, raw_customer[0]))
+                    target_id = raw_customer[0]
+                else:
+                    cur.execute("INSERT INTO customers (name, process) VALUES (%s, %s) RETURNING id",
+                                (typed, process or None))
+                    target_id = cur.fetchone()[0]
+            else:
+                target_id = target[0]
+                if raw_customer and raw_customer[0] != target_id:
+                    # merge the old customer into the target: keep its process, move its aliases
+                    if raw_customer[2]:
+                        cur.execute("UPDATE customers SET process = %s "
+                                    "WHERE id = %s AND COALESCE(TRIM(process), '') = ''",
+                                    (raw_customer[2], target_id))
+                    cur.execute("UPDATE customer_aliases SET customer_id = %s WHERE customer_id = %s",
+                                (target_id, raw_customer[0]))
+                    cur.execute("DELETE FROM customers WHERE id = %s", (raw_customer[0],))
+
+            if process:
+                cur.execute("UPDATE customers SET process = %s "
+                            "WHERE id = %s AND COALESCE(TRIM(process), '') = ''", (process, target_id))
+
+            # the raw spelling points to the correct customer (updates an older mapping if it changed)
             cur.execute("SELECT 1 FROM customers WHERE id = %s AND UPPER(name) = UPPER(%s)",
-                        (customer_id, raw))
+                        (target_id, raw))
             if cur.fetchone() is None:
-                cur.execute("INSERT INTO customer_aliases (alias_name, customer_id) VALUES (%s, %s) "
-                            "ON CONFLICT DO NOTHING", (raw, customer_id))
+                cur.execute(
+                    "INSERT INTO customer_aliases (alias_name, customer_id) VALUES (%s, %s) "
+                    "ON CONFLICT (UPPER(alias_name)) DO UPDATE SET customer_id = EXCLUDED.customer_id",
+                    (raw, target_id))
     conn.commit()
 
 

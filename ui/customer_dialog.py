@@ -1,9 +1,9 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView,
-                             QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
-                             QVBoxLayout)
+                             QLabel, QMessageBox, QPushButton, QTableWidget, QVBoxLayout)
 
 from services.customers import clean_name, norm
+from ui.widgets import CopyField, NoWheelComboBox
 
 
 class CustomerDialog(QDialog):
@@ -27,13 +27,21 @@ class CustomerDialog(QDialog):
         title = QLabel(f"{len(items)} customer name(s) need to be confirmed")
         title.setObjectName("dialogTitle")
         layout.addWidget(title)
-        hint = QLabel("Type or pick the correct customer name. Rename different spellings "
-                      "(e.g. \"SMYPC\", \"SMYPC - Laguna\") to the same correct name to group "
-                      "them as one customer. Names confirmed here are remembered and will not "
+        hint = QLabel("Type or pick the correct customer name. Click a name in the first column to "
+                      "copy it (Ctrl+C) and paste it into the correct name. Rename different "
+                      "spellings (e.g. \"SMYPC\", \"SMYPC - Laguna\") to the same correct name to "
+                      "group them as one customer. Names confirmed here are remembered and will not "
                       "be asked again.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        if any(i.known for i in items):
+            legend = QLabel("Highlighted names are customers already in the database. "
+                            "You can still change them.")
+            legend.setObjectName("hint")
+            legend.setStyleSheet("background: #D5F5EE; border: 1px solid #8FD3C6; "
+                                 "border-radius: 6px; padding: 4px 8px;")
+            layout.addWidget(legend)
 
         self.table = QTableWidget(len(items), 3)
         self.table.setHorizontalHeaderLabels(["Name in system", "Correct customer name", "Process"])
@@ -51,20 +59,19 @@ class CustomerDialog(QDialog):
         self.name_combos, self.process_combos = [], []
         names = index.names()
         for row, item in enumerate(items):
-            raw_cell = QTableWidgetItem(item.raw)
-            raw_cell.setFlags(raw_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(row, 0, raw_cell)
+            self.table.setCellWidget(row, 0, CopyField(item.raw))
 
-            name_combo = QComboBox()
+            name_combo = NoWheelComboBox()
             name_combo.setEditable(True)
             name_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
             name_combo.addItems(names)
             name_combo.setEditText(item.suggestion or item.raw)
-            name_combo.setEnabled(item.name_editable)
+            name_combo.lineEdit().setCursorPosition(0)       # long names start at their beginning
+            name_combo.setProperty("known", item.known)      # highlighted, but still editable
             self.table.setCellWidget(row, 1, name_combo)
             self.name_combos.append(name_combo)
 
-            proc_combo = QComboBox()
+            proc_combo = NoWheelComboBox()
             proc_combo.addItems(self.process_options)
             proc_combo.setPlaceholderText("-- select --")
             proc_combo.setCurrentIndex(-1)

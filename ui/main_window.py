@@ -2,7 +2,7 @@ import os
 from contextlib import contextmanager
 
 from PyQt6.QtCore import QDate, QSettings, Qt
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDateEdit, QFileDialog,
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog,
                              QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                              QListWidget, QMainWindow, QMessageBox, QPushButton, QTabWidget,
                              QTextEdit, QVBoxLayout, QWidget)
@@ -16,6 +16,7 @@ from services.workflow import (build_attachments, collect_new_records, lock_and_
 from ui.audit_page import AuditPage
 from ui.customer_dialog import CustomerDialog
 from ui.styles import logo_label
+from ui.widgets import NoWheelDateEdit
 from utils.emailer import load_credentials, parse_recipients, send_report_email
 
 
@@ -108,10 +109,10 @@ class MainWindow(QMainWindow):
         box_layout.addLayout(row)
 
         date_row = QHBoxLayout()
-        self.date_from = QDateEdit(calendarPopup=True)
+        self.date_from = NoWheelDateEdit(calendarPopup=True)
         self.date_from.setDisplayFormat("MMM dd, yyyy")
         self.date_from.setDate(QDate.currentDate().addMonths(-1))
-        self.date_to = QDateEdit(calendarPopup=True)
+        self.date_to = NoWheelDateEdit(calendarPopup=True)
         self.date_to.setDisplayFormat("MMM dd, yyyy")
         self.date_to.setDate(QDate.currentDate())
         self.date_from.dateChanged.connect(lambda _d: self._invalidate())

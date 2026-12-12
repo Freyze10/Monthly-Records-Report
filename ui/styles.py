@@ -36,6 +36,13 @@ QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEd
 }}
 QLineEdit:disabled, QComboBox:disabled {{ background: #E2E8F0; color: #64748B; }}
 
+/* read-only text the user can select and copy */
+QLineEdit#copyField {{ background: transparent; border: none; border-radius: 0; padding: 6px 8px; }}
+QLineEdit#copyField:focus {{ background: {TEAL_SOFT}; border: none; }}
+
+/* customer already saved in the database (still editable) */
+QComboBox[known="true"] {{ background: #D5F5EE; border: 1px solid #8FD3C6; }}
+
 QPushButton {{
     background: {TEAL};
     color: white;
