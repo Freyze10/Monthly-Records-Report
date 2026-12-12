@@ -103,8 +103,7 @@ class CustomerDialog(QDialog):
             combo.setEnabled(False)
             return
         typed = clean_name(self.name_combos[row].currentText())
-        canonical = self.index.canonical_for(typed)
-        existing = self.index.process_for(canonical) if canonical else ""
+        existing = self.index.process_for(typed) if typed else ""
         if existing:
             pos = combo.findText(existing)
             if pos < 0:

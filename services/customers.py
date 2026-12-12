@@ -22,14 +22,21 @@ class Item:
 
 
 class CustomerIndex:
-    def __init__(self, customers, aliases):
-        """customers: [(id, name, process)], aliases: [(alias_name, customer_id)]"""
+    def __init__(self, customers, aliases, history=None):
+        """customers: [(id, name, process)], aliases: [(alias_name, customer_id)],
+        history: [(name, process, date)] = the process each customer already has in saved sales rows"""
         self._by_norm = {norm(n): (cid, n, (p or "").strip()) for cid, n, p in customers}
         by_id = {cid: norm(n) for cid, n, _ in customers}
         self._alias = {}
         for alias, cid in aliases:
             if cid in by_id:
                 self._alias[norm(alias)] = by_id[cid]
+        # process already used in saved sales rows, filed under the customer's correct name
+        # (oldest first, so the most recent sale wins)
+        self._history = {}
+        for name, process, _date in sorted(history or [], key=lambda h: (h[2] is not None, h[2])):
+            canonical = self.canonical_for(name)
+            self._history[norm(canonical or name)] = (process or "").strip()
 
     def canonical_for(self, raw):
         """Correct name for a raw name, or None if we have never seen it."""
@@ -42,9 +49,14 @@ class CustomerIndex:
             return self._by_norm[self._alias[key]][1]
         return None
 
-    def process_for(self, canonical):
+    def process_for(self, name):
+        """The customer's saved process: from the customer record, else from its saved sales rows
+        (also works for a name that is not saved as a customer yet). Empty if never set."""
+        canonical = self.canonical_for(name) or clean_name(name)
         entry = self._by_norm.get(norm(canonical))
-        return entry[2] if entry else ""
+        if entry and entry[2]:
+            return entry[2]
+        return self._history.get(norm(canonical), "")
 
     def names(self):
         return sorted((v[1] for v in self._by_norm.values()), key=str.upper)
@@ -66,7 +78,15 @@ def load_index(conn):
         customers = cur.fetchall()
         cur.execute("SELECT alias_name, customer_id FROM customer_aliases")
         aliases = cur.fetchall()
-    return CustomerIndex(customers, aliases)
+        cur.execute(
+            "SELECT DISTINCT ON (UPPER(nm)) nm, process, dr_date FROM ("
+            "  SELECT regexp_replace(TRIM(customer_name), '\\s+', ' ', 'g') AS nm, "
+            "         TRIM(customer_process) AS process, dr_date, id "
+            "    FROM sales_records "
+            "   WHERE COALESCE(TRIM(customer_name), '') <> '' AND COALESCE(TRIM(customer_process), '') <> ''"
+            ") x ORDER BY UPPER(nm), dr_date DESC NULLS LAST, id DESC")
+        history = cur.fetchall()
+    return CustomerIndex(customers, aliases, history)
 
 
 def find_unresolved(all_names, sales_names, index):
