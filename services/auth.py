@@ -77,5 +77,5 @@ def authenticate(username, password):
     if not department:
         audit.log("LOGIN_BLOCKED", "No department assigned yet", user_id)
         raise AuthError("Your account has no department yet. Please ask IT to assign one.")
-    audit.log("LOGIN", "", user_id)
+    # audit.log("LOGIN", "", user_id)
     return {"id": user_id, "username": db_username, "full_name": full_name, "department": department}
