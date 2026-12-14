@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS audit_trail (
     details    TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_audit_trail_timestamp ON audit_trail (timestamp DESC);
+CREATE INDEX IF NOT EXISTS ix_audit_trail_paging ON audit_trail (timestamp DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS customers (
     id       SERIAL PRIMARY KEY,

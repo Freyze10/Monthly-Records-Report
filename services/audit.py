@@ -49,21 +49,32 @@ _WHERE = """
 """
 
 
-def search(user, text="", limit=500):
-    """Return (rows, total_matches); newest first. limit=None returns every match."""
+def search(user, text="", limit=500, before=None, with_total=True):
+    """Return (rows, total_matches); newest first.
+
+    limit=None returns every match. `before=(timestamp, id)` returns only entries older than that
+    one (used to load the next chunk while scrolling). The total is only counted when with_total.
+    Each row: (timestamp, username, action, details, department, id).
+    """
     require_admin(user)
     text = (text or "").strip()
     params = {"q": text, "p": _like(text), "limit": limit}
     base = "FROM audit_trail a LEFT JOIN users u ON u.id = a.user_id " + _WHERE
+    older_than = ""
+    if before is not None:
+        params["b_ts"], params["b_id"] = before
+        older_than = " AND (a.timestamp, a.id) < (%(b_ts)s, %(b_id)s)"
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) " + base, params)
-            total = cur.fetchone()[0]
+            total = None
+            if with_total:
+                cur.execute("SELECT COUNT(*) " + base, params)
+                total = cur.fetchone()[0]
             sql = (
                 "SELECT a.timestamp, COALESCE(u.username, ''), a.action, "
-                "COALESCE(a.details, ''), COALESCE(u.department, '') "
-                + base + "ORDER BY a.timestamp DESC, a.id DESC"
+                "COALESCE(a.details, ''), COALESCE(u.department, ''), a.id "
+                + base + older_than + " ORDER BY a.timestamp DESC, a.id DESC"
             )
             if limit is not None:
                 sql += " LIMIT %(limit)s"
@@ -82,7 +93,7 @@ def export_xlsx(rows, path):
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.alignment = Alignment(horizontal="center")
-    for ts, username, action, details, department in rows:
+    for ts, username, action, details, department, *_ in rows:
         ws.append([ts.strftime("%Y-%m-%d %H:%M:%S"), username, action, details, department])
     for col, width in zip("ABCDE", (20, 18, 24, 80, 14)):
         ws.column_dimensions[col].width = width
