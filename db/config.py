@@ -4,12 +4,11 @@ import os
 # Project root (the folder that contains main.py)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# --- PostgreSQL (local PC for now; change host/port/password when moving to the server) ---
 DB_CONFIG = {
-    "host": "localhost",
-    "port": 5433,
+    "host": "localhost/server",
+    "port": port(int),
     "dbname": "db_sales_prod_report",
-    "user": "postgres",
+    "user": "user",
     "password": "password",
 }
 
@@ -27,7 +26,7 @@ ICON_PNG = os.path.join(BASE_DIR, "assets", "icon.png")
 
 # --- Email ---
 DEFAULT_SUBJECT = "Monthly Report"
-SEND_PASSWORD = "**ITADMIN**"      # typed by the user to be allowed to send the email
+SEND_PASSWORD = "password"      # typed by the user to be allowed to send the email
 SMTP_VERIFY_CERT = True            # set False only if the mail server certificate is rejected
 
 # --- Departments (a user's department is set in the database by IT) ---
